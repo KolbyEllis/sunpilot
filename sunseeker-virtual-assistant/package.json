@@ -1,0 +1,18 @@
+{
+  "name": "sunseeker-virtual-assistant",
+  "private": true,
+  "type": "module",
+  "description": "SunSeeker Virtual Assistant for Kolby Ellis. Watches new Gmail, drafts replies, and logs his calendar.",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "dev": "agent-sdk dev"
+  },
+  "dependencies": {
+    "@grok/agent-sdk": "^0.7.8",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "6.0.3"
+  }
+}
