@@ -40,13 +40,13 @@ app.use((req, _res, next) => {
 
 function route(fn) {
   return (req, res) => {
-    try {
-      fn(req, res);
-    } catch (error) {
-      const status = error.status || 500;
-      if (status >= 500) console.error(error);
-      res.status(status).json({ error: error.message || "Something went wrong" });
-    }
+    Promise.resolve()
+      .then(() => fn(req, res))
+      .catch((error) => {
+        const status = error.status || 500;
+        if (status >= 500) console.error(error.message || error);
+        if (!res.writableEnded) res.status(status).json({ error: error.message || "Something went wrong" });
+      });
   };
 }
 
@@ -104,10 +104,14 @@ function renderTemplate(body, vars) {
   return String(body || "").replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key) => (vars[key] == null ? "" : String(vars[key])));
 }
 
-function setSession(res, userId) {
+function sessionCookie(userId) {
   const token = crypto.randomBytes(24).toString("hex");
   db.add("sessions", { token, user_id: userId, created_at: db.nowStamp() });
-  res.setHeader("Set-Cookie", `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=1209600`);
+  return `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=1209600`;
+}
+
+function setSession(res, userId) {
+  res.setHeader("Set-Cookie", sessionCookie(userId));
 }
 
 function patchRow(table, id, changes) {
@@ -2413,6 +2417,15 @@ app.patch("/api/portal/vendor", route((req, res) => {
   });
   res.json({ ok: true });
 }));
+
+require("./assistant-routes").register(app, {
+  route,
+  staffOnly,
+  readCookie,
+  sessionCookie,
+  str,
+  required,
+});
 
 app.use("/uploads", staticFiles(db.uploadDir));
 app.use(staticFiles(publicDir));

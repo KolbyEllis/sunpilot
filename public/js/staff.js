@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { assistantPage } from "./assistant.js";
 import { badge, downloadCsv, empty, esc, fmtDate, labelize, link, modalForm, money, options, page, setActions, tabBar, table, toast, todayInput } from "./ui.js";
 
 let reload = async () => {};
@@ -308,6 +309,7 @@ export async function renderStaff(outlet, parts, query, user, permissions) {
   if (section === "reporting") return reporting(outlet, a || "", query, permissions);
   if (section === "communication") return communication(outlet, a || "history", permissions);
   if (section === "news") return news(outlet);
+  if (section === "assistant") return assistantPage(outlet, query);
   if (section === "settings") return settings(outlet, a || "company", permissions);
   outlet.innerHTML = empty("That page is not in SunPilot.");
   setActions({});
@@ -1037,7 +1039,7 @@ async function settings(outlet, tab, permissions) {
   }
   if (tab === "users") {
     const rows = await api.get("/api/users");
-    outlet.innerHTML = page("Users", button("New user", "add-user"), `${tabs}${table(["Name", "Email", "Role", "Status", ""], rows.map((row) => `<tr><td>${esc(row.name)}</td><td>${esc(row.email)}</td><td>${esc(row.role)}</td><td>${row.active ? badge("active") : badge("ended")}</td><td><button class="link" data-action="reset-user" data-id="${row.id}">Reset password</button> ${row.active ? `<button class="link" data-action="disable-user" data-id="${row.id}" data-name="${esc(row.name)}" data-role="${esc(row.role)}" data-phone="${esc(row.phone || "")}">Deactivate</button>` : ""}</td></tr>`).join(""))}`);
+    outlet.innerHTML = page("Users", button("New user", "add-user"), `${tabs}<p class="field-note">A property manager signs in with Continue with Gmail when their email here is their Gmail address and their role is admin, manager, leasing, accounting, or maintenance. Each of those logins gets a separate Assistant.</p>${table(["Name", "Email", "Role", "Status", ""], rows.map((row) => `<tr><td>${esc(row.name)}</td><td>${esc(row.email)}</td><td>${esc(row.role)}</td><td>${row.active ? badge("active") : badge("ended")}</td><td><button class="link" data-action="reset-user" data-id="${row.id}">Reset password</button> ${row.active ? `<button class="link" data-action="disable-user" data-id="${row.id}" data-name="${esc(row.name)}" data-role="${esc(row.role)}" data-phone="${esc(row.phone || "")}">Deactivate</button>` : ""}</td></tr>`).join(""))}`);
     setActions({
       "add-user": async () => {
         const data = await lookups();

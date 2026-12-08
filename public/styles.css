@@ -127,6 +127,20 @@ h2 {
   padding: 0;
 }
 
+.or-line {
+  text-align: center;
+  color: #5d6b7c;
+  margin: 16px 0 0;
+}
+
+.gmail-btn {
+  display: block;
+  width: 100%;
+  text-align: center;
+  text-decoration: none;
+  margin-top: 8px;
+}
+
 .portal-switch {
   text-align: center;
   margin-top: 22px;
@@ -747,6 +761,25 @@ textarea {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   margin-bottom: 4px;
+}
+
+.assistant-grid {
+  display: grid;
+  gap: 16px;
+}
+
+.assistant-grid .page-actions {
+  margin-top: 12px;
+}
+
+.setup-steps {
+  margin: 12px 0 12px 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.setup-steps code {
+  font-size: 0.85rem;
 }
 
 .stack-links .link {

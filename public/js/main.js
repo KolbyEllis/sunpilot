@@ -40,6 +40,7 @@ function staffShell(parts) {
   if (perms.includes("accounting.view")) items.push(["accounting", "Accounting", "<path d='M6 19V5M10 19V9M14 19V7M18 19V11'/>"]);
   if (perms.includes("maintenance.view")) items.push(["maintenance", "Maintenance", "<path d='M14 7a4 4 0 0 0-5 5L4 17l3 3 5-5a4 4 0 0 0 5-5l-3 3-2-2z'/>"]);
   if (perms.includes("reports.view")) items.push(["reporting", "Reporting", "<path d='M5 19V10M10 19V5M15 19v-7M20 19V8'/>"]);
+  items.push(["assistant", "Assistant", "<path d='M12 3a7 7 0 0 0-7 7c0 2.2 1 3.6 2.2 4.7L8 19h8l.8-4.3C18 13.6 19 12.2 19 10a7 7 0 0 0-7-7z'/><path d='M10 21h4'/>"]);
   items.push(["communication", "Communication", "<path d='M5 6h14v9H8l-3 3z'/>"]);
   items.push(["news", "What's New", "<path d='M12 3v3M5 8l2 2M19 8l-2 2M12 8a5 5 0 0 1 0 10H7l-1 3 4-3h2'/>"]);
   const nav = items.map(([id, label, svg]) => `<button class="${active === id ? "active" : ""}" data-go="#/${id === "people" ? "people/tenants" : id === "accounting" ? "accounting/charges" : id === "reporting" ? "reporting" : id}">${icon(svg)}${esc(label)}</button>`).join("");
@@ -90,12 +91,28 @@ async function renderApp() {
   }
 }
 
+function googleLoginMessage(code) {
+  const text = {
+    "not-staff": "That Gmail is not a property manager account yet. Add that Gmail under Settings, Users, with a staff role, then use Continue with Gmail again.",
+    denied: "Google sign-in was canceled.",
+    config: "Gmail sign-in is not turned on for this server yet. Use the sample manager login, open Assistant, and follow the connect steps.",
+    mismatch: "That Gmail does not match this SunPilot account.",
+    failed: "Google sign-in did not finish. Try again.",
+  }[code];
+  return text ? `<div class="help-box">${esc(text)}</div>` : "";
+}
+
 function showLogin(mode = "login") {
   const titles = { staff: "Log in to your account", tenant: "Resident portal", owner: "Owner portal", vendor: "Vendor portal" };
   const company = state.company?.name || "SunSeeker Rentals";
+  const googleNote = googleLoginMessage(new URLSearchParams(location.search).get("google"));
+  if (location.search) history.replaceState(null, "", `${location.pathname}${location.hash}`);
+  const gmail = portalMode === "staff"
+    ? `<p class="or-line">or</p><a class="btn btn-ghost gmail-btn" href="/api/auth/google/start?purpose=login">Continue with Gmail</a><p class="field-note">Each property manager uses their own Gmail. Assistant notes stay on that login.</p>`
+    : "";
   const form = mode === "forgot"
     ? `<h1>Reset a password</h1><form data-action="forgot"><label>Email<input name="email" type="email" required/></label><button class="btn btn-primary" type="submit">Request reset</button></form><button class="trouble" data-action="back-login">Back to log in</button>`
-    : `<h1>${esc(titles[portalMode] || titles.staff)}</h1><form data-action="login"><label>Email<input name="email" type="email" autocomplete="username" required/></label><label>Password<input name="password" type="password" autocomplete="current-password" required/></label><button class="forgot" type="button" data-action="show-forgot">Forgot password?</button><button class="btn btn-primary" type="submit">Log in</button></form><div class="portal-switch">Trying to log in as a resident or owner?</div><div class="portal-actions"><button class="btn btn-ghost" data-action="portal" data-portal="tenant">Resident Portal</button><button class="btn btn-ghost" data-action="portal" data-portal="owner">Owner Portal</button></div><button class="trouble" data-action="trouble">Having trouble logging in?</button><button class="trouble" data-action="portal" data-portal="vendor">Vendor sign in</button>${portalMode !== "staff" ? `<button class="trouble" data-action="portal" data-portal="staff">Property manager sign in</button>` : ""}<div class="demos"><p>Demo company for ${esc(company)}. Password for every sample login is sunseeker. Change these in Settings before real use.</p><div class="chips">${demos.map(([label, email, password, portal]) => `<button class="chip" data-action="demo" data-email="${esc(email)}" data-password="${esc(password)}" data-portal="${portal}">${esc(label)}</button>`).join("")}</div></div>`;
+    : `<h1>${esc(titles[portalMode] || titles.staff)}</h1>${googleNote}<form data-action="login"><label>Email<input name="email" type="email" autocomplete="username" required/></label><label>Password<input name="password" type="password" autocomplete="current-password" required/></label><button class="forgot" type="button" data-action="show-forgot">Forgot password?</button><button class="btn btn-primary" type="submit">Log in</button></form>${gmail}<div class="portal-switch">Trying to log in as a resident or owner?</div><div class="portal-actions"><button class="btn btn-ghost" data-action="portal" data-portal="tenant">Resident Portal</button><button class="btn btn-ghost" data-action="portal" data-portal="owner">Owner Portal</button></div><button class="trouble" data-action="trouble">Having trouble logging in?</button><button class="trouble" data-action="portal" data-portal="vendor">Vendor sign in</button>${portalMode !== "staff" ? `<button class="trouble" data-action="portal" data-portal="staff">Property manager sign in</button>` : ""}<div class="demos"><p>Demo company for ${esc(company)}. Password for every sample login is sunseeker. Change these in Settings before real use.</p><div class="chips">${demos.map(([label, email, password, portal]) => `<button class="chip" data-action="demo" data-email="${esc(email)}" data-password="${esc(password)}" data-portal="${portal}">${esc(label)}</button>`).join("")}</div></div>`;
   document.getElementById("app").innerHTML = `<div class="login-page"><div class="login-card">${logo()}<p id="login-help"></p>${form}</div></div>`;
   setActions({
     login: async (form) => {
@@ -141,6 +158,7 @@ async function logout() {
   await api.post("/api/logout");
   state.user = null;
   portalMode = "staff";
+  history.replaceState(null, "", location.pathname);
   showLogin();
 }
 
