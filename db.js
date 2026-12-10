@@ -1187,38 +1187,6 @@ const schema = [
     id INTEGER PRIMARY KEY,
     name TEXT, category TEXT, status TEXT, notes TEXT, config TEXT
   )`,
-  `CREATE TABLE IF NOT EXISTS assistant_notes (
-    id INTEGER PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id),
-    kind TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '',
-    updated_at TEXT,
-    UNIQUE(user_id, kind)
-  )`,
-  `CREATE TABLE IF NOT EXISTS google_links (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id),
-    google_email TEXT,
-    refresh_token TEXT,
-    access_token TEXT,
-    access_expires TEXT,
-    watch_started_at TEXT,
-    connected_at TEXT
-  )`,
-  `CREATE TABLE IF NOT EXISTS dropbox_links (
-    user_id INTEGER PRIMARY KEY REFERENCES users(id),
-    dropbox_email TEXT,
-    refresh_token TEXT,
-    access_token TEXT,
-    access_expires TEXT,
-    connected_at TEXT
-  )`,
-  `CREATE TABLE IF NOT EXISTS assistant_messages (
-    id INTEGER PRIMARY KEY,
-    user_id INTEGER NOT NULL REFERENCES users(id),
-    role TEXT NOT NULL,
-    body TEXT NOT NULL,
-    created_at TEXT
-  )`,
   `CREATE TABLE IF NOT EXISTS rent_payments (
     id INTEGER PRIMARY KEY,
     lease_id INTEGER NOT NULL,

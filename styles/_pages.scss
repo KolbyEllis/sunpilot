@@ -44,26 +44,6 @@
   }
 }
 
-.assistant-grid { display: grid; gap: 16px; }
-.assistant-grid .page-actions { margin-top: 12px; }
-.prompt-row { display: flex; gap: 8px; align-items: flex-end; }
-.prompt-row textarea { flex: 1; }
-.prompt-row .btn { width: auto; white-space: nowrap; }
-@media (max-width: 860px) {
-  .prompt-row { flex-direction: column; align-items: stretch; }
-  .prompt-row .btn { width: 100%; }
-}
-.connect-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  align-items: center;
-  padding: 10px 0;
-  border-top: 1px solid $line;
-}
-.setup-steps { margin: 12px 0 12px 18px; display: grid; gap: 8px; }
-.setup-steps code { font-size: 0.85rem; }
-
 .stack-links .link {
   display: block;
   background: none;

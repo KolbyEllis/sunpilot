@@ -2460,15 +2460,6 @@ app.patch("/api/portal/vendor", route((req, res) => {
   res.json({ ok: true });
 }));
 
-require("./assistant-routes").register(app, {
-  route,
-  staffOnly,
-  readCookie,
-  sessionCookie,
-  str,
-  required,
-});
-
 app.use("/uploads", staticFiles(db.uploadDir));
 app.use(staticFiles(publicDir));
 app.use("/api", (_req, res) => res.status(404).json({ error: "Not found" }));
