@@ -2,6 +2,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { createApp, json, staticFiles } = require("./httpapp");
 const db = require("./db");
+const rentPay = require("./lib/rent-pay");
 
 db.init();
 
@@ -2220,6 +2221,8 @@ app.get("/api/portal/tenant", route((req, res) => {
     workOrders: db.all("SELECT * FROM work_orders WHERE tenant_id = ? ORDER BY id DESC", tenant.id),
     documents: db.all("SELECT id, name, category, created_at FROM documents WHERE tenant_id = ?", tenant.id),
     messages: db.all("SELECT * FROM communications WHERE tenant_id = ? ORDER BY id DESC", tenant.id),
+    processor: rentPay.status(),
+    paymentRequests: rentPay.list(lease.id),
   });
 }));
 
@@ -2239,20 +2242,28 @@ app.post("/api/portal/tenant/messages", route((req, res) => {
   res.json({ id });
 }));
 
-app.post("/api/portal/tenant/payments", route((req, res) => {
+app.post("/api/portal/tenant/payments", route(async (req, res) => {
   signIn(req);
   if (req.user.role !== "tenant") throw db.fail(403, "Resident access required");
   const lease = currentLease(req.user.tenant_id);
   if (!lease) throw db.fail(400, "No active lease is on this account");
-  const result = db.applyPayment({
-    leaseId: lease.id,
+  const result = await rentPay.start({
+    req,
+    user: req.user,
+    lease,
     amountCents: dollars(req.body.amount),
     method: str(req.body.method || "ACH"),
-    reference: "Resident portal",
-    userId: req.user.id,
+    idempotencyKey: req.body.idempotencyKey,
+    balance: leaseBalance(lease.id),
   });
-  db.notifyStaff("Rent payment", `${req.user.name} submitted ${moneyText(dollars(req.body.amount))}`, "#/accounting");
   res.json(result);
+}));
+
+app.post("/api/payments/stripe/webhook", route((req, res) => {
+  if (!rentPay.verifyStripe(req.rawBody, req.headers["stripe-signature"])) {
+    throw db.fail(401, "That payment notice could not be verified");
+  }
+  res.json(rentPay.handleStripeEvent(req.body));
 }));
 
 app.post("/api/portal/tenant/work-orders", route((req, res) => {
@@ -2329,6 +2340,37 @@ app.get("/api/portal/owner", route((req, res) => {
         `SELECT w.id, w.title, w.status, w.priority, p.name AS property FROM work_orders w
          JOIN properties p ON p.id = w.property_id WHERE w.property_id IN (${propertyIds.map(() => "?").join(",")})
          ORDER BY w.id DESC LIMIT 20`,
+        ...propertyIds
+      )
+      : [],
+    openBalances: propertyIds.length
+      ? db.all(
+        `SELECT property_id, COALESCE(SUM(amount_cents - paid_cents), 0) AS open_cents
+         FROM charges WHERE property_id IN (${propertyIds.map(() => "?").join(",")}) AND status != 'paid'
+         GROUP BY property_id`,
+        ...propertyIds
+      )
+      : [],
+    collections: propertyIds.length
+      ? db.all(
+        `SELECT p.id, p.paid_at, p.amount_cents, p.method, pr.name AS property, t.first_name, t.last_name
+         FROM payments p
+         JOIN properties pr ON pr.id = p.property_id
+         LEFT JOIN tenants t ON t.id = p.tenant_id
+         WHERE p.property_id IN (${propertyIds.map(() => "?").join(",")})
+         ORDER BY p.paid_at DESC, p.id DESC LIMIT 20`,
+        ...propertyIds
+      )
+      : [],
+    rentRequests: propertyIds.length
+      ? db.all(
+        `SELECT r.id, r.amount_cents, r.method, r.status, r.created_at, pr.name AS property
+         FROM rent_payments r
+         JOIN leases l ON l.id = r.lease_id
+         JOIN units u ON u.id = l.unit_id
+         JOIN properties pr ON pr.id = u.property_id
+         WHERE pr.id IN (${propertyIds.map(() => "?").join(",")})
+         ORDER BY r.id DESC LIMIT 20`,
         ...propertyIds
       )
       : [],

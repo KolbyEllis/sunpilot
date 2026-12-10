@@ -51,13 +51,13 @@ function staffShell(parts) {
 function portalShell(parts) {
   const role = state.user.role;
   const current = parts[1] ? `#/portal/${parts[1]}` : "#/portal";
-  if (role === "tenant") {
-    const links = [["#/portal", "Home"], ["#/portal/pay", "Pay"], ["#/portal/maintenance", "Repairs"], ["#/portal/messages", "Texts"], ["#/portal/documents", "Lease"]];
+  if (role === "tenant" || role === "owner") {
+    const links = role === "tenant"
+      ? [["#/portal", "Home"], ["#/portal/pay", "Pay"], ["#/portal/maintenance", "Repairs"], ["#/portal/messages", "Texts"], ["#/portal/documents", "Lease"]]
+      : [["#/portal", "Home"], ["#/portal/statements", "Statements"], ["#/portal/funds", "Funds"], ["#/portal/approvals", "Approvals"], ["#/portal/documents", "Documents"]];
     return `<div class="app resident-app"><header class="portal-top">${logo(true)}<div class="who"><span>${esc(state.user.name)}</span><button class="btn btn-ghost" data-action="logout">Log out</button></div></header><main id="outlet"></main><nav class="portal-nav dock">${links.map(([href, label]) => `<button class="${current === href ? "active" : ""}" data-go="${href}">${esc(label)}</button>`).join("")}</nav></div>`;
   }
-  const links = role === "owner"
-    ? [["#/portal", "Home"], ["#/portal/statements", "Statements"], ["#/portal/funds", "Add funds"], ["#/portal/approvals", "Approvals"], ["#/portal/documents", "Documents"]]
-    : [["#/portal", "Work orders"], ["#/portal/invoices", "Invoices"], ["#/portal/profile", "Insurance & license"]];
+  const links = [["#/portal", "Work orders"], ["#/portal/invoices", "Invoices"], ["#/portal/profile", "Insurance & license"]];
   return `<div class="app"><header class="portal-top">${logo(true)}<strong>${esc(state.company?.name || "SunSeeker Rentals")}</strong><div class="who"><span>${esc(state.user.name)}</span><button class="btn btn-ghost" data-action="logout">Log out</button></div></header><nav class="portal-nav">${links.map(([href, label]) => `<button class="${current === href ? "active" : ""}" data-go="${href}">${esc(label)}</button>`).join("")}</nav><main id="outlet"></main></div>`;
 }
 

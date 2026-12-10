@@ -74,6 +74,7 @@ function json(limitBytes = 8 * 1024 * 1024) {
       if (failed || res.writableEnded) return;
       try {
         const text = Buffer.concat(chunks).toString("utf8");
+        req.rawBody = text;
         req.body = text ? JSON.parse(text) : {};
         next();
       } catch {

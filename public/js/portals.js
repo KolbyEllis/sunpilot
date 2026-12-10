@@ -38,7 +38,12 @@ async function tenantPortal(outlet, pageName) {
     return;
   }
   if (pageName === "pay") {
-    outlet.innerHTML = page("Pay rent", "", `<div class="card"><p class="muted">Amount due</p><div class="balance">${money(data.balance)}</div><p class="muted">${esc(data.lease.property_name)} · Unit ${esc(data.lease.unit_name)}</p>${data.plan ? `<p>Payment plan: ${money(data.plan.installment_cents)} ${esc(data.plan.frequency)}, ${money(data.plan.remaining_cents)} remaining.</p>` : ""}</div><div class="card"><form class="stack" data-action="pay"><label>Amount<input name="amount" type="number" min="0.01" step="0.01" value="${(data.balance / 100).toFixed(2)}" required/></label><label>Method<select name="method">${methods.map((method) => `<option value="${method.value}">${esc(method.label)}</option>`).join("")}</select></label><p class="field-note">SunPilot records the payment on your ledger. A card or bank processor is connected later by the property manager.</p><button class="btn btn-primary" type="submit" ${data.balance <= 0 ? "disabled" : ""}>Submit payment</button></form></div><div class="card"><h2>Autopay</h2><form class="stack" data-action="autopay"><label class="check"><input type="checkbox" name="enabled" ${data.lease.autopay ? "checked" : ""}/> Pay the full open balance automatically</label><label>Method<select name="method"><option ${data.lease.autopay_method === "Card" ? "selected" : ""}>Card</option><option ${data.lease.autopay_method !== "Card" ? "selected" : ""}>ACH</option></select></label><button class="btn btn-ghost" type="submit">Save autopay</button></form></div>${table(["Date", "Description", "Due", "Paid", "Status"], data.charges.map((charge) => `<tr><td>${fmtDate(charge.due_date)}</td><td>${esc(charge.description)}</td><td>${money(charge.amount_cents)}</td><td>${money(charge.paid_cents)}</td><td>${badge(charge.status)}</td></tr>`).join(""))}`);
+    const processor = data.processor || { connected: false };
+    const requests = data.paymentRequests || [];
+    const payNote = processor.connected
+      ? "Continue opens a secure card or bank checkout. The balance changes only after the payment clears."
+      : "Card and bank checkout is not connected yet. This saves a payment request for Sunseeker. It does not take money and does not change the balance.";
+    outlet.innerHTML = page("Pay rent", "", `<div class="card"><p class="muted">Amount due</p><div class="balance">${money(data.balance)}</div><p class="muted">${esc(data.lease.property_name)} · Unit ${esc(data.lease.unit_name)}</p>${data.plan ? `<p>Payment plan: ${money(data.plan.installment_cents)} ${esc(data.plan.frequency)}, ${money(data.plan.remaining_cents)} remaining.</p>` : ""}</div><div class="card"><form class="stack" data-action="pay"><label>Amount<input name="amount" type="number" min="0.01" step="0.01" value="${(data.balance / 100).toFixed(2)}" required/></label><label>Method<select name="method">${methods.map((method) => `<option value="${method.value}">${esc(method.label)}</option>`).join("")}</select></label><p class="field-note">${esc(payNote)}</p><button class="btn btn-primary" type="submit" ${data.balance <= 0 ? "disabled" : ""}>${processor.connected ? "Continue to pay" : "Save payment request"}</button></form></div><div class="card"><h2>Payment requests</h2>${requests.length ? table(["When", "Amount", "Method", "Status"], requests.map((row) => `<tr><td>${fmtDate(row.created_at)}</td><td>${money(row.amount_cents)}</td><td>${esc(row.method)}</td><td>${badge(row.status)}</td></tr>`).join("")) : `<p class="muted">No payment requests yet.</p>`}</div><div class="card"><h2>Autopay</h2><form class="stack" data-action="autopay"><label class="check"><input type="checkbox" name="enabled" ${data.lease.autopay ? "checked" : ""}/> Pay the full open balance automatically</label><label>Method<select name="method"><option ${data.lease.autopay_method === "Card" ? "selected" : ""}>Card</option><option ${data.lease.autopay_method !== "Card" ? "selected" : ""}>ACH</option></select></label><p class="field-note">Autopay is saved on this lease. It charges a card or bank only after checkout is connected.</p><button class="btn btn-ghost" type="submit">Save autopay</button></form></div>${table(["Date", "Description", "Due", "Paid", "Status"], data.charges.map((charge) => `<tr><td>${fmtDate(charge.due_date)}</td><td>${esc(charge.description)}</td><td>${money(charge.amount_cents)}</td><td>${money(charge.paid_cents)}</td><td>${badge(charge.status)}</td></tr>`).join(""))}`);
   } else if (pageName === "maintenance") {
     outlet.innerHTML = page("Maintenance", "", `<div class="card"><form class="stack" data-action="request"><label>What needs attention<input name="title" required/></label><label>Category<select name="category">${["Plumbing", "HVAC", "Appliance", "Electrical", "Pest", "Other"].map((item) => `<option>${esc(item)}</option>`).join("")}</select></label><label>Priority<select name="priority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="urgent">Urgent</option></select></label><label>Details<textarea name="description"></textarea></label><label>Photo<input type="file" accept="image/*"/></label><button class="btn btn-primary" type="submit">Submit request</button></form></div>${table(["Request", "Status", "Opened"], data.workOrders.map((order) => `<tr><td>${esc(order.title)}${order.photo_url ? `<img class="photo" src="${esc(order.photo_url)}" alt=""/>` : ""}</td><td>${badge(order.status)}</td><td>${fmtDate(order.created_at)}</td></tr>`).join(""))}`);
   } else if (pageName === "documents") {
@@ -52,8 +57,13 @@ async function tenantPortal(outlet, pageName) {
   setActions({
     pay: async (form) => {
       const body = Object.fromEntries(new FormData(form));
-      await api.post("/api/portal/tenant/payments", body);
-      toast("Payment recorded");
+      body.idempotencyKey = `pay-${Date.now()}`;
+      const result = await api.post("/api/portal/tenant/payments", body);
+      if (result.checkoutUrl) {
+        location.href = result.checkoutUrl;
+        return;
+      }
+      toast(result.settled ? "That payment already cleared." : "Payment request saved. The balance is unchanged.");
       await refresh();
     },
     autopay: async (form) => {
@@ -109,7 +119,9 @@ async function ownerPortal(outlet, pageName) {
     outlet.innerHTML = page("Documents", "", table(["Name", "Added"], data.documents.map((doc) => `<tr><td><button class="link" data-go="#/documents/${doc.id}">${esc(doc.name)}</button></td><td>${fmtDate(doc.created_at)}</td></tr>`).join("")));
   } else {
     const occupied = Object.fromEntries(data.occupancy.map((row) => [row.property_id, row]));
-    outlet.innerHTML = page(`Hello, ${data.owner.name.split(" ")[0]}`, "", `<div class="grid-2">${data.properties.map((property) => `<article class="card"><h2>${esc(property.name)}</h2><p class="muted">${esc(property.address)}</p><p>${property.percent}% ownership</p><p>${occupied[property.id] ? `${occupied[property.id].occupied} of ${occupied[property.id].units} units occupied` : ""}</p></article>`).join("")}</div><div class="card"><h2>Latest statements</h2>${data.statements.slice(0, 4).map((statement) => `<p><button class="link" data-go="#/statements/${statement.id}">${esc(statement.property)} · ${fmtDate(statement.period_end)}</button> ${money(statement.ending_balance_cents)}</p>`).join("") || `<p class="muted">No statements yet.</p>`}</div><div class="card"><h2>Work on your properties</h2>${data.workOrders.slice(0, 6).map((order) => `<p>${esc(order.property)} · ${esc(order.title)} ${badge(order.status)}</p>`).join("") || `<p class="muted">No work orders.</p>`}</div>`);
+    const open = Object.fromEntries((data.openBalances || []).map((row) => [row.property_id, row.open_cents]));
+    const first = data.owner.name.split(" ")[0];
+    outlet.innerHTML = page(`Hello, ${first}`, "", `<p class="field-note">This is your owner portal. You only see houses you own.</p><div class="grid-2">${data.properties.map((property) => `<article class="card"><h2>${esc(property.name)}</h2><p class="muted">${esc(property.address)}</p><p>${property.percent}% ownership</p><p>${occupied[property.id] ? `${occupied[property.id].occupied} of ${occupied[property.id].units} units occupied` : ""}</p><p>Open rent ${money(open[property.id] || 0)}</p></article>`).join("") || `<div class="card"><p class="muted">No properties are on this owner login yet.</p></div>`}</div><div class="card"><h2>Rent collected</h2>${(data.collections || []).slice(0, 8).map((item) => `<p>${fmtDate(item.paid_at)} · ${esc(item.property)} · ${esc(`${item.first_name || ""} ${item.last_name || ""}`.trim())} · ${money(item.amount_cents)}</p>`).join("") || `<p class="muted">No rent has been posted on your houses yet.</p>`}</div><div class="card"><h2>Resident payment requests</h2>${(data.rentRequests || []).slice(0, 8).map((item) => `<p>${fmtDate(item.created_at)} · ${esc(item.property)} · ${money(item.amount_cents)} ${badge(item.status)}</p>`).join("") || `<p class="muted">No payment requests on your houses.</p>`}</div><div class="card"><h2>Latest statements</h2>${data.statements.slice(0, 4).map((statement) => `<p><button class="link" data-go="#/statements/${statement.id}">${esc(statement.property)} · ${fmtDate(statement.period_end)}</button> ${money(statement.ending_balance_cents)}</p>`).join("") || `<p class="muted">No statements yet.</p>`}</div><div class="card"><h2>Work on your properties</h2>${data.workOrders.slice(0, 6).map((order) => `<p>${esc(order.property)} · ${esc(order.title)} ${badge(order.status)}</p>`).join("") || `<p class="muted">No work orders.</p>`}</div><div class="card"><h2>Keep this portal on your phone</h2><p>Add SunPilot to your Home Screen, then sign in with Owner Portal.</p><button class="btn btn-ghost" data-action="install">Install app</button></div>`);
   }
   setActions({
     funds: async (form) => {
@@ -121,6 +133,13 @@ async function ownerPortal(outlet, pageName) {
       await api.post(`/api/approvals/${el.dataset.id}/decide`, { status: el.dataset.status });
       toast(el.dataset.status === "approved" ? "Approved" : "Denied");
       await refresh();
+    },
+    install: async () => {
+      if (window.sunpilotInstall) {
+        window.sunpilotInstall.prompt();
+        return;
+      }
+      toast("On iPhone, use Share and then Add to Home Screen.");
     },
   });
 }

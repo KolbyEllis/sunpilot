@@ -1219,6 +1219,23 @@ const schema = [
     body TEXT NOT NULL,
     created_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS rent_payments (
+    id INTEGER PRIMARY KEY,
+    lease_id INTEGER NOT NULL,
+    tenant_id INTEGER NOT NULL,
+    user_id INTEGER,
+    amount_cents INTEGER NOT NULL,
+    method TEXT,
+    status TEXT NOT NULL,
+    provider TEXT,
+    provider_ref TEXT,
+    checkout_url TEXT,
+    payment_id INTEGER,
+    idempotency_key TEXT,
+    created_at TEXT,
+    settled_at TEXT
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS rent_payments_idem ON rent_payments(user_id, idempotency_key)`,
 ];
 
 function createSchema() {
