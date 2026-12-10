@@ -1204,6 +1204,21 @@ const schema = [
     watch_started_at TEXT,
     connected_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS dropbox_links (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id),
+    dropbox_email TEXT,
+    refresh_token TEXT,
+    access_token TEXT,
+    access_expires TEXT,
+    connected_at TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS assistant_messages (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    role TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT
+  )`,
 ];
 
 function createSchema() {

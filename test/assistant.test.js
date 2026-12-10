@@ -1,6 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const google = require("../lib/google");
+const { applyPrompt } = require("../lib/prompt");
+const db = require("../db");
 const { app } = require("../server");
 
 test("calendar events stay private and have no guests", () => {
@@ -31,6 +33,20 @@ test("drafts are a Gmail draft body and cannot smuggle headers", () => {
   assert.equal(text.includes("Bcc:"), false);
   assert.match(text, /^From: /);
   assert.equal(text.includes("\nBcc"), false);
+});
+
+test("a prompt stays on that assistant unless it adds a shared vendor", () => {
+  const personal = applyPrompt("Keep my replies to two sentences.", { persona: "", vendors: [] });
+  assert.equal(personal.scope, "personal");
+  assert.equal(personal.vendor, null);
+  assert.match(personal.persona, /two sentences/);
+  const shared = applyPrompt("add vendor Ridge Roofing Test, roofing, 480-555-0199", { persona: personal.persona, vendors: [] });
+  assert.equal(shared.scope, "vendors");
+  assert.equal(shared.vendor.name, "Ridge Roofing Test");
+  assert.equal(shared.persona, personal.persona);
+  const blocked = applyPrompt("email jordan@sunseekerrentals.com that rent is late", { persona: "", vendors: [] });
+  assert.equal(blocked.scope, "blocked");
+  assert.match(blocked.reply, /did not send/);
 });
 
 test("notes stay on the signed-in property manager", async () => {
@@ -80,12 +96,38 @@ test("notes stay on the signed-in property manager", async () => {
     assert.equal(start.status, 302);
     assert.match(start.headers.get("location"), /google=config/);
 
+    const prompt = await fetch(`${base}/api/assistant/prompt`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: kolby.cookie },
+      body: JSON.stringify({ text: "Keep my replies to two sentences." }),
+    });
+    const promptBody = await prompt.json();
+    assert.equal(prompt.status, 200);
+    assert.equal(promptBody.sent, false);
+    assert.equal(promptBody.scope, "personal");
+    const leahAfter = await (await fetch(`${base}/api/assistant`, { headers: { cookie: leah.cookie } })).json();
+    assert.equal(leahAfter.notes.persona || "", "");
+    assert.equal((leahAfter.messages || []).some((row) => String(row.body).includes("two sentences")), false);
+
+    const vendorPrompt = await fetch(`${base}/api/assistant/prompt`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie: kolby.cookie },
+      body: JSON.stringify({ text: "add vendor Ridge Roofing Test, roofing, 480-555-0199" }),
+    });
+    assert.equal((await vendorPrompt.json()).scope, "vendors");
+    const shared = await (await fetch(`${base}/api/assistant`, { headers: { cookie: leah.cookie } })).json();
+    assert.equal(shared.vendors.some((row) => row.name === "Ridge Roofing Test"), true);
+
     await fetch(`${base}/api/assistant/notes`, {
       method: "PUT",
       headers: { "content-type": "application/json", cookie: kolby.cookie },
       body: JSON.stringify({ kind: "voice", body: "" }),
     });
   } finally {
+    db.run("DELETE FROM vendors WHERE name = ?", "Ridge Roofing Test");
+    db.run("DELETE FROM assistant_notes WHERE kind = 'persona'");
+    db.run("DELETE FROM assistant_messages WHERE body LIKE ?", "%two sentences%");
+    db.run("DELETE FROM assistant_messages WHERE body LIKE ?", "%Ridge Roofing Test%");
     await new Promise((resolve) => server.close(resolve));
   }
 });

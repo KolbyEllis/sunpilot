@@ -1,7 +1,9 @@
 const google = require("./lib/google");
+const dropbox = require("./lib/dropbox");
+const { applyPrompt } = require("./lib/prompt");
 const db = require("./db");
 
-const NOTE_KINDS = new Set(["voice", "open_issues", "preferences"]);
+const NOTE_KINDS = new Set(["voice", "open_issues", "preferences", "persona"]);
 const STAFF = new Set(["admin", "manager", "leasing", "accounting", "maintenance"]);
 const OPS_KINDS = new Set(["dispatch", "follow_up", "payment", "estimate"]);
 
@@ -121,7 +123,13 @@ function register(app, { route, staffOnly, readCookie, sessionCookie, str, requi
         voice: notes.voice?.body || "",
         openIssues: notes.open_issues?.body || "",
         preferences: notes.preferences?.body || "",
+        persona: notes.persona?.body || "",
       },
+      messages: db.all(
+        "SELECT role, body, created_at FROM assistant_messages WHERE user_id = ? ORDER BY id DESC LIMIT 40",
+        req.user.id
+      ).reverse(),
+      dropbox: dropboxStatus(req),
       mail,
       properties: db.all("SELECT id, name, address, city, state FROM properties ORDER BY name"),
       vendors: db.all("SELECT id, name, trade, phone, email FROM vendors ORDER BY name"),
@@ -212,6 +220,141 @@ function register(app, { route, staffOnly, readCookie, sessionCookie, str, requi
     db.audit(req.user.id, "assistant.google_disconnected", "user", req.user.id, "");
     res.json({ ok: true });
   }));
+
+  app.post("/api/assistant/prompt", route(async (req, res) => {
+    staffOnly(req);
+    const text = String(req.body.text || "").replace(/\s+/g, " ").trim().slice(0, 2000);
+    if (!text) throw db.fail(400, "Type what you want your assistant to learn or correct");
+    const personaRow = db.one("SELECT body FROM assistant_notes WHERE user_id = ? AND kind = 'persona'", req.user.id);
+    const vendors = db.all("SELECT id, name FROM vendors");
+    const result = applyPrompt(text, { persona: personaRow?.body || "", vendors });
+    let reply = result.reply;
+    if (result.scope === "mail") reply = await learnForPrompt(req.user.id);
+    if (result.vendor) {
+      db.add("vendors", {
+        name: result.vendor.name,
+        trade: result.vendor.trade,
+        email: result.vendor.email,
+        phone: result.vendor.phone,
+        address: "",
+        insurance_carrier: "",
+        insurance_expires: "",
+        license_number: "",
+        license_expires: "",
+        notes: "Added from an assistant prompt. Shared by every Sunseeker login.",
+      });
+      db.audit(req.user.id, "assistant.vendor_added", "vendor", null, result.vendor.name);
+    } else if (result.scope === "personal") {
+      saveNote(req.user.id, "persona", result.persona);
+    }
+    recordTurn(req.user.id, text, reply);
+    db.audit(req.user.id, "assistant.prompt", "user", req.user.id, result.scope);
+    res.json({ reply, sent: false, scope: result.scope });
+  }));
+
+  app.get("/api/auth/dropbox/start", route((req, res) => {
+    if (!req.user || !STAFF.has(req.user.role)) {
+      redirect(res, "/?dropbox=signin");
+      return;
+    }
+    if (!dropbox.configured()) {
+      redirect(res, "/#/assistant?dropbox=config");
+      return;
+    }
+    const nonce = require("crypto").randomBytes(16).toString("hex");
+    const state = google.signState({ nonce, purpose: "dropbox", userId: req.user.id });
+    res.setHeader("Set-Cookie", `dstate=${nonce}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600`);
+    redirect(res, dropbox.authUrl({ redirect: dropbox.redirectUri(req), state }));
+  }));
+
+  app.get("/api/auth/dropbox/callback", route(async (req, res) => {
+    const fail = (code) => redirect(res, `/#/assistant?dropbox=${code}`, "dstate=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    if (req.query.error) {
+      fail("denied");
+      return;
+    }
+    const state = google.readState(req.query.state);
+    const nonce = readCookie(req, "dstate");
+    if (!req.user || !state || state.purpose !== "dropbox" || state.nonce !== nonce || req.user.id !== Number(state.userId)) {
+      fail("failed");
+      return;
+    }
+    try {
+      const tokens = await dropbox.exchangeCode(String(req.query.code || ""), dropbox.redirectUri(req));
+      const profile = await dropbox.account(tokens.access_token);
+      saveDropbox(req.user.id, profile.email || "", tokens);
+      db.audit(req.user.id, "assistant.dropbox_connected", "user", req.user.id, profile.email || "");
+      redirect(res, "/#/assistant?dropbox=connected", "dstate=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    } catch {
+      fail("failed");
+    }
+  }));
+
+  app.post("/api/assistant/dropbox/disconnect", route((req, res) => {
+    staffOnly(req);
+    db.run("DELETE FROM dropbox_links WHERE user_id = ?", req.user.id);
+    res.json({ ok: true });
+  }));
+}
+
+function dropboxStatus(req) {
+  const link = db.one("SELECT dropbox_email, connected_at FROM dropbox_links WHERE user_id = ?", req.user.id);
+  return {
+    configured: dropbox.configured(),
+    connected: Boolean(link),
+    email: link?.dropbox_email || "",
+    connectedAt: link?.connected_at || "",
+    redirectUri: dropbox.redirectUri(req),
+  };
+}
+
+async function learnForPrompt(userId) {
+  try {
+    const access = await accessFor(userId);
+    const inbox = await google.listMail(
+      access,
+      "in:inbox -in:spam -category:promotions -category:social -category:forums newer_than:60d",
+      12
+    );
+    const sent = await google.listMail(access, "in:sent newer_than:120d", 12);
+    saveNote(userId, "mail_context", JSON.stringify({ readAt: db.nowStamp(), inbox, sent }));
+    const voice = db.one("SELECT body FROM assistant_notes WHERE user_id = ? AND kind = 'voice'", userId);
+    if (!voice || !String(voice.body).trim()) {
+      const sample = sent.map((row) => row.snippet).filter(Boolean).slice(0, 5).join("\n\n").slice(0, 1200);
+      if (sample) saveNote(userId, "voice", sample);
+    }
+    return `I read ${inbox.length} inbox messages and ${sent.length} sent messages into your assistant only.`;
+  } catch (error) {
+    if (error.status === 400) return error.message;
+    return "I couldn't read mail on this account.";
+  }
+}
+
+function recordTurn(userId, text, reply) {
+  const at = db.nowStamp();
+  db.add("assistant_messages", { user_id: userId, role: "user", body: text, created_at: at });
+  db.add("assistant_messages", { user_id: userId, role: "assistant", body: reply, created_at: at });
+}
+
+function saveDropbox(userId, email, tokens) {
+  const expires = new Date(Date.now() + Number(tokens.expires_in || 0) * 1000).toISOString();
+  const current = db.one("SELECT refresh_token FROM dropbox_links WHERE user_id = ?", userId);
+  const refresh = tokens.refresh_token ? google.seal(tokens.refresh_token) : current?.refresh_token || "";
+  const row = {
+    dropbox_email: email,
+    refresh_token: refresh,
+    access_token: google.seal(tokens.access_token || ""),
+    access_expires: expires,
+    connected_at: db.nowStamp(),
+  };
+  if (current) {
+    db.run(
+      "UPDATE dropbox_links SET dropbox_email = ?, refresh_token = ?, access_token = ?, access_expires = ?, connected_at = ? WHERE user_id = ?",
+      row.dropbox_email, row.refresh_token, row.access_token, row.access_expires, row.connected_at, userId
+    );
+    return;
+  }
+  db.add("dropbox_links", { user_id: userId, ...row });
 }
 
 function saveNote(userId, kind, body) {
