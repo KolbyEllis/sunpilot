@@ -15,6 +15,8 @@ test("a resident payment request does not change the balance until Stripe says i
     const before = await (await fetch(`${base}/api/portal/tenant`, { headers: { cookie: jordan.cookie } })).json();
     assert.ok(before.balance > 100);
     assert.equal(before.processor.connected, false);
+    assert.equal(before.processor.webhook, true);
+    assert.deepEqual(before.processor.missing, ["STRIPE_SECRET_KEY"]);
 
     const first = await postPay(base, jordan.cookie, { amount: "1.00", method: "ACH", idempotencyKey: "rent-test-key" });
     assert.equal(first.status, 200);

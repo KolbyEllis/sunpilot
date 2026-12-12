@@ -19,7 +19,7 @@ $field-border: #d5dde6;
 $soft: #f4f7fb;
 $font: "Segoe UI", "Helvetica Neue", sans-serif;
 
-$badge-green: (active, paid, completed, approved, occupied, signed, reconciled, held, clear);
-$badge-blue: (vacant, open, new, future, sent, draft);
-$badge-amber: (notice, pending-approval, partial, scheduled, offered, estimate, configured);
+$badge-green: (active, paid, completed, approved, occupied, signed, reconciled, held, clear, settled);
+$badge-blue: (vacant, open, new, future, sent, draft, assigned, in-progress);
+$badge-amber: (notice, pending-approval, partial, scheduled, offered, estimate, configured, pending, awaiting-processor);
 $badge-red: (urgent, overdue, denied, rejected, ended);

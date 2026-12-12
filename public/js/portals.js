@@ -1,11 +1,36 @@
 import { api } from "./api.js";
-import { badge, empty, esc, fmtDate, labelize, modalForm, money, page, setActions, table, toast, todayInput } from "./ui.js";
+import { badge, empty, esc, fmtDate, labelize, money, page, setActions, toast, todayInput } from "./ui.js";
 
 const methods = [
   { value: "ACH", label: "Bank account (ACH)" },
   { value: "Card", label: "Card" },
   { value: "Check", label: "Check" },
 ];
+
+function section(title, id) {
+  return `<h2 class="phone-section" ${id ? `id="${esc(id)}"` : ""}>${esc(title)}</h2>`;
+}
+
+function showResult() {
+  document.getElementById("phone-result")?.scrollIntoView({ block: "start" });
+}
+
+function card(body, go) {
+  if (go) return `<button class="phone-card" data-go="${esc(go)}">${body}</button>`;
+  return `<article class="card">${body}</article>`;
+}
+
+function paySetup(processor) {
+  const missing = Array.isArray(processor.missing) ? processor.missing : [];
+  if (!processor.connected) {
+    const keys = missing.length ? missing.join(" and ") : "STRIPE_SECRET_KEY";
+    return `<div class="setup-state" role="status"><strong>Checkout is not connected</strong><p>Card and bank checkout is not set up on this host. Saving a request tells Sunseeker you want to pay. It does not take money and does not change the balance.</p><p>The balance changes only after a verified Stripe webhook. Missing ${esc(keys)}.</p></div>`;
+  }
+  if (!processor.webhook) {
+    return `<div class="setup-state setup-warn" role="status"><strong>Waiting on the payment webhook</strong><p>Checkout can open, but STRIPE_WEBHOOK_SECRET is not set. The balance stays the same until a verified Stripe notice posts the payment.</p></div>`;
+  }
+  return `<div class="setup-state setup-ready" role="status"><strong>Secure checkout is ready</strong><p>Continue opens a card or bank checkout. The balance changes only after Stripe confirms the payment.</p></div>`;
+}
 
 export async function showDocument(outlet, id) {
   const document = await api.get(`/api/documents/${id}`);
@@ -40,19 +65,29 @@ async function tenantPortal(outlet, pageName) {
   if (pageName === "pay") {
     const processor = data.processor || { connected: false };
     const requests = data.paymentRequests || [];
-    const payNote = processor.connected
-      ? "Continue opens a secure card or bank checkout. The balance changes only after the payment clears."
-      : "Card and bank checkout is not connected yet. This saves a payment request for Sunseeker. It does not take money and does not change the balance.";
-    outlet.innerHTML = page("Pay rent", "", `<div class="card"><p class="muted">Amount due</p><div class="balance">${money(data.balance)}</div><p class="muted">${esc(data.lease.property_name)} · Unit ${esc(data.lease.unit_name)}</p>${data.plan ? `<p>Payment plan: ${money(data.plan.installment_cents)} ${esc(data.plan.frequency)}, ${money(data.plan.remaining_cents)} remaining.</p>` : ""}</div><div class="card"><form class="stack" data-action="pay"><label>Amount<input name="amount" type="number" min="0.01" step="0.01" value="${(data.balance / 100).toFixed(2)}" required/></label><label>Method<select name="method">${methods.map((method) => `<option value="${method.value}">${esc(method.label)}</option>`).join("")}</select></label><p class="field-note">${esc(payNote)}</p><button class="btn btn-primary" type="submit" ${data.balance <= 0 ? "disabled" : ""}>${processor.connected ? "Continue to pay" : "Save payment request"}</button></form></div><div class="card"><h2>Payment requests</h2>${requests.length ? table(["When", "Amount", "Method", "Status"], requests.map((row) => `<tr><td>${fmtDate(row.created_at)}</td><td>${money(row.amount_cents)}</td><td>${esc(row.method)}</td><td>${badge(row.status)}</td></tr>`).join("")) : `<p class="muted">No payment requests yet.</p>`}</div><div class="card"><h2>Autopay</h2><form class="stack" data-action="autopay"><label class="check"><input type="checkbox" name="enabled" ${data.lease.autopay ? "checked" : ""}/> Pay the full open balance automatically</label><label>Method<select name="method"><option ${data.lease.autopay_method === "Card" ? "selected" : ""}>Card</option><option ${data.lease.autopay_method !== "Card" ? "selected" : ""}>ACH</option></select></label><p class="field-note">Autopay is saved on this lease. It charges a card or bank only after checkout is connected.</p><button class="btn btn-ghost" type="submit">Save autopay</button></form></div>${table(["Date", "Description", "Due", "Paid", "Status"], data.charges.map((charge) => `<tr><td>${fmtDate(charge.due_date)}</td><td>${esc(charge.description)}</td><td>${money(charge.amount_cents)}</td><td>${money(charge.paid_cents)}</td><td>${badge(charge.status)}</td></tr>`).join(""))}`);
+    const requestCards = requests.length
+      ? requests.map((row) => card(`<div class="phone-line"><strong>${money(row.amount_cents)}</strong>${badge(row.status)}</div><p class="muted">${fmtDate(row.created_at)} · ${esc(row.method)}</p>`)).join("")
+      : `<p class="muted">No payment requests yet.</p>`;
+    const chargeCards = data.charges.map((charge) => card(`<div class="phone-line"><strong>${esc(charge.description)}</strong>${badge(charge.status)}</div><p class="muted">${fmtDate(charge.due_date)} · due ${money(charge.amount_cents)} · paid ${money(charge.paid_cents)}</p>`)).join("");
+    outlet.innerHTML = page("Pay rent", "", `${paySetup(processor)}${card(`<p class="muted">Amount due</p><div class="balance">${money(data.balance)}</div><p class="muted">${esc(data.lease.property_name)} · Unit ${esc(data.lease.unit_name)}</p>${data.plan ? `<p>Payment plan: ${money(data.plan.installment_cents)} ${esc(data.plan.frequency)}, ${money(data.plan.remaining_cents)} remaining.</p>` : ""}`)}<form class="card stack" data-action="pay"><label>Amount<input name="amount" type="number" inputmode="decimal" min="0.01" step="0.01" value="${(data.balance / 100).toFixed(2)}" required/></label><label>Method<select name="method">${methods.map((method) => `<option value="${method.value}">${esc(method.label)}</option>`).join("")}</select></label><button class="btn btn-primary" type="submit" ${data.balance <= 0 ? "disabled" : ""}>${processor.connected ? "Continue to pay" : "Save payment request"}</button></form>${section("Payment requests", "phone-result")}${requestCards}${section("Charges")}${chargeCards}${card(`<h2>Autopay</h2><form class="stack" data-action="autopay"><label class="check"><input type="checkbox" name="enabled" ${data.lease.autopay ? "checked" : ""}/> Pay the full open balance automatically</label><label>Method<select name="method"><option ${data.lease.autopay_method === "Card" ? "selected" : ""}>Card</option><option ${data.lease.autopay_method !== "Card" ? "selected" : ""}>ACH</option></select></label><p class="field-note">Autopay is saved on this lease. It charges a card or bank only after checkout is connected.</p><button class="btn btn-ghost" type="submit">Save autopay</button></form>`)}`);
   } else if (pageName === "maintenance") {
-    outlet.innerHTML = page("Maintenance", "", `<div class="card"><form class="stack" data-action="request"><label>What needs attention<input name="title" required/></label><label>Category<select name="category">${["Plumbing", "HVAC", "Appliance", "Electrical", "Pest", "Other"].map((item) => `<option>${esc(item)}</option>`).join("")}</select></label><label>Priority<select name="priority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="urgent">Urgent</option></select></label><label>Details<textarea name="description"></textarea></label><label>Photo<input type="file" accept="image/*"/></label><button class="btn btn-primary" type="submit">Submit request</button></form></div>${table(["Request", "Status", "Opened"], data.workOrders.map((order) => `<tr><td>${esc(order.title)}${order.photo_url ? `<img class="photo" src="${esc(order.photo_url)}" alt=""/>` : ""}</td><td>${badge(order.status)}</td><td>${fmtDate(order.created_at)}</td></tr>`).join(""))}`);
+    const orders = data.workOrders.length
+      ? data.workOrders.map((order) => card(`<div class="phone-line"><strong>${esc(order.title)}</strong>${badge(order.status)}</div><p class="muted">${esc(order.category || "Repair")} · ${fmtDate(order.created_at)}</p>${order.photo_url ? `<img class="photo" src="${esc(order.photo_url)}" alt=""/>` : ""}`)).join("")
+      : empty("No requests yet.");
+    outlet.innerHTML = page("Maintenance", "", `<form class="card stack" data-action="request"><label>What needs attention<input name="title" required/></label><label>Category<select name="category">${["Plumbing", "HVAC", "Appliance", "Electrical", "Pest", "Other"].map((item) => `<option>${esc(item)}</option>`).join("")}</select></label><label>Priority<select name="priority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="urgent">Urgent</option></select></label><label>Details<textarea name="description"></textarea></label><label>Photo<input type="file" accept="image/*"/></label><button class="btn btn-primary" type="submit">Submit request</button></form>${section("Your requests", "phone-result")}${orders}`);
   } else if (pageName === "documents") {
-    outlet.innerHTML = page("Documents", "", table(["Name", "Type", "Added"], data.documents.map((doc) => `<tr><td><button class="link" data-go="#/documents/${doc.id}">${esc(doc.name)}</button></td><td>${esc(labelize(doc.category))}</td><td>${fmtDate(doc.created_at)}</td></tr>`).join("")));
+    const docs = data.documents.length
+      ? data.documents.map((doc) => card(`<strong>${esc(doc.name)}</strong><p class="muted">${esc(labelize(doc.category))} · ${fmtDate(doc.created_at)}</p>`, `#/documents/${doc.id}`)).join("")
+      : empty("No lease documents yet.");
+    outlet.innerHTML = page("Documents", "", docs);
   } else if (pageName === "messages") {
     const thread = [...data.messages].reverse();
     outlet.innerHTML = page("Texts", "", `<div class="thread">${thread.map((message) => `<article class="bubble ${message.subject === "Text from resident" ? "mine" : ""}"><p>${esc(message.body)}</p><small>${esc(message.channel === "sms" || message.channel === "text" ? "Text" : labelize(message.channel))} · ${fmtDate(message.created_at)}</small></article>`).join("") || empty("Texts with Sunseeker show up here.")}</div><form class="card stack" data-action="reply"><label>Reply<textarea name="body" required placeholder="Send a text to the office"></textarea></label><button class="btn btn-primary" type="submit">Send text</button></form>`);
   } else {
-    outlet.innerHTML = page(`Hello, ${data.tenant.first_name}`, "", `<div class="card pay-hero"><p class="muted">Balance due</p><div class="balance">${money(data.balance)}</div><p>${esc(data.lease.property_name)} · Unit ${esc(data.lease.unit_name)}</p><button class="btn btn-primary" data-go="#/portal/pay">${data.balance > 0 ? "Pay rent" : "Payment history"}</button></div><div class="card"><p>Rent ${money(data.lease.rent_cents)} · due through ${fmtDate(data.lease.end_date)}</p><p>${badge(data.lease.status)} ${data.lease.autopay ? badge("autopay") : ""}</p></div><div class="card"><h2>Open repairs</h2>${data.workOrders.length ? data.workOrders.slice(0, 5).map((order) => `<p>${esc(order.title)} ${badge(order.status)}</p>`).join("") : `<p class="muted">No open requests.</p>`}<button class="btn btn-ghost" data-go="#/portal/maintenance">New request</button></div><div class="card"><h2>Keep SunPilot on your phone</h2><p>Add it to your Home Screen. The iPhone app can go through TestFlight when Sunseeker publishes it, and Android uses this same app.</p><p class="muted">On iPhone: Share, then Add to Home Screen.</p><button class="btn btn-ghost" data-action="install">Install app</button></div>`);
+    const repairs = data.workOrders.length
+      ? data.workOrders.slice(0, 5).map((order) => `<p class="phone-line"><span>${esc(order.title)}</span>${badge(order.status)}</p>`).join("")
+      : `<p class="muted">No open requests.</p>`;
+    outlet.innerHTML = page(`Hello, ${data.tenant.first_name}`, "", `${card(`<p class="muted">Balance due</p><div class="balance">${money(data.balance)}</div><p>${esc(data.lease.property_name)} · Unit ${esc(data.lease.unit_name)}</p><button class="btn btn-primary" data-go="#/portal/pay">${data.balance > 0 ? "Pay rent" : "Payment history"}</button>`)}${card(`<p>Rent ${money(data.lease.rent_cents)} · due through ${fmtDate(data.lease.end_date)}</p><p class="badge-row">${badge(data.lease.status)} ${data.lease.autopay ? badge("autopay") : ""}</p>`)}${card(`<h2>Open repairs</h2>${repairs}<button class="btn btn-ghost" data-go="#/portal/maintenance">New request</button>`)}${card(`<h2>Keep SunPilot on your phone</h2><p>Add it to your Home Screen. Residents, owners, and vendors use this same app.</p><p class="muted">On iPhone: Share, then Add to Home Screen.</p><button class="btn btn-ghost" data-action="install">Install app</button>`)}`);
   }
   setActions({
     pay: async (form) => {
@@ -65,6 +100,7 @@ async function tenantPortal(outlet, pageName) {
       }
       toast(result.settled ? "That payment already cleared." : "Payment request saved. The balance is unchanged.");
       await refresh();
+      showResult();
     },
     autopay: async (form) => {
       const body = Object.fromEntries(new FormData(form));
@@ -101,6 +137,7 @@ async function tenantPortal(outlet, pageName) {
       toast("Request sent to SunSeeker");
       form.reset();
       await refresh();
+      showResult();
     },
   });
 }
@@ -110,24 +147,42 @@ async function ownerPortal(outlet, pageName) {
   const refresh = () => ownerPortal(outlet, pageName);
   const propertyOptions = data.properties.map((property) => `<option value="${property.id}">${esc(property.name)} (${property.percent}%)</option>`).join("");
   if (pageName === "statements") {
-    outlet.innerHTML = page("Statements", "", table(["Period", "Property", "Ending balance", ""], data.statements.map((statement) => `<tr><td>${fmtDate(statement.period_start)} – ${fmtDate(statement.period_end)}</td><td>${esc(statement.property)}</td><td>${money(statement.ending_balance_cents)}</td><td><button class="link" data-go="#/statements/${statement.id}">View</button></td></tr>`).join("")));
+    const rows = data.statements.length
+      ? data.statements.map((statement) => card(`<strong>${esc(statement.property)}</strong><p class="muted">${fmtDate(statement.period_start)} – ${fmtDate(statement.period_end)}</p><p class="phone-line"><span>Ending balance</span><strong>${money(statement.ending_balance_cents)}</strong></p>`, `#/statements/${statement.id}`)).join("")
+      : empty("No statements yet.");
+    outlet.innerHTML = page("Statements", "", rows);
   } else if (pageName === "funds") {
-    outlet.innerHTML = page("Add funds", "", `<div class="card"><p class="lede">Send money into a property for repairs, reserves, or a shortage. It posts to that property's trust cash.</p><form class="stack" data-action="funds"><label>Property<select name="propertyId" required>${propertyOptions}</select></label><label>Amount<input name="amount" type="number" min="0.01" step="0.01" required/></label><label>Method<select name="method">${methods.map((method) => `<option value="${method.value}">${esc(method.label)}</option>`).join("")}</select></label><label>Memo<input name="memo" value="Owner funds"/></label><button class="btn btn-primary" type="submit">Add funds</button></form></div>${table(["Date", "Property", "Amount", "Memo"], data.contributions.map((item) => `<tr><td>${fmtDate(item.contributed_at)}</td><td>${esc(data.properties.find((property) => property.id === item.property_id)?.name || "")}</td><td>${money(item.amount_cents)}</td><td>${esc(item.memo)}</td></tr>`).join(""))}`);
+    const history = data.contributions.length
+      ? data.contributions.map((item) => card(`<div class="phone-line"><strong>${money(item.amount_cents)}</strong><span class="muted">${fmtDate(item.contributed_at)}</span></div><p>${esc(data.properties.find((property) => property.id === item.property_id)?.name || "")}</p><p class="muted">${esc(item.memo)}</p>`)).join("")
+      : `<p class="muted">No money sent yet.</p>`;
+    outlet.innerHTML = page("Send money", "", `${card(`<p class="lede">Send money into a property for repairs, reserves, or a shortage. It posts to that property's trust cash right away.</p><form class="stack" data-action="funds"><label>Property<select name="propertyId" required>${propertyOptions}</select></label><label>Amount<input name="amount" type="number" inputmode="decimal" min="0.01" step="0.01" required/></label><label>Method<select name="method">${methods.map((method) => `<option value="${method.value}">${esc(method.label)}</option>`).join("")}</select></label><label>Memo<input name="memo" value="Owner funds"/></label><button class="btn btn-primary" type="submit">Send money</button></form>`)}${section("Sent", "phone-result")}${history}`);
   } else if (pageName === "approvals") {
-    outlet.innerHTML = page("Approvals", "", table(["Property", "Request", "Amount", "Status", ""], data.approvals.map((item) => `<tr><td>${esc(item.property || "")}</td><td>${esc(item.notes || item.kind)}</td><td>${money(item.amount_cents)}</td><td>${badge(item.status)}</td><td>${item.status === "pending" ? `<button class="btn btn-primary" data-action="decide" data-id="${item.id}" data-status="approved">Approve</button> <button class="btn btn-ghost" data-action="decide" data-id="${item.id}" data-status="denied">Deny</button>` : ""}</td></tr>`).join("")));
+    const rows = data.approvals.length
+      ? data.approvals.map((item) => card(`<div class="phone-line"><strong>${esc(item.property || "")}</strong>${badge(item.status)}</div><p>${esc(item.notes || item.kind)}</p><p>${money(item.amount_cents)}</p>${item.status === "pending" ? `<div class="phone-actions"><button class="btn btn-primary" data-action="decide" data-id="${item.id}" data-status="approved">Approve</button><button class="btn btn-ghost" data-action="decide" data-id="${item.id}" data-status="denied">Deny</button></div>` : ""}`)).join("")
+      : empty("No approvals are waiting.");
+    outlet.innerHTML = page("Approvals", "", rows);
   } else if (pageName === "documents") {
-    outlet.innerHTML = page("Documents", "", table(["Name", "Added"], data.documents.map((doc) => `<tr><td><button class="link" data-go="#/documents/${doc.id}">${esc(doc.name)}</button></td><td>${fmtDate(doc.created_at)}</td></tr>`).join("")));
+    const docs = data.documents.length
+      ? data.documents.map((doc) => card(`<strong>${esc(doc.name)}</strong><p class="muted">${fmtDate(doc.created_at)}</p>`, `#/documents/${doc.id}`)).join("")
+      : empty("No documents yet.");
+    outlet.innerHTML = page("Documents", "", docs);
   } else {
     const occupied = Object.fromEntries(data.occupancy.map((row) => [row.property_id, row]));
     const open = Object.fromEntries((data.openBalances || []).map((row) => [row.property_id, row.open_cents]));
     const first = data.owner.name.split(" ")[0];
-    outlet.innerHTML = page(`Hello, ${first}`, "", `<p class="field-note">This is your owner portal. You only see houses you own.</p><div class="grid-2">${data.properties.map((property) => `<article class="card"><h2>${esc(property.name)}</h2><p class="muted">${esc(property.address)}</p><p>${property.percent}% ownership</p><p>${occupied[property.id] ? `${occupied[property.id].occupied} of ${occupied[property.id].units} units occupied` : ""}</p><p>Open rent ${money(open[property.id] || 0)}</p></article>`).join("") || `<div class="card"><p class="muted">No properties are on this owner login yet.</p></div>`}</div><div class="card"><h2>Rent collected</h2>${(data.collections || []).slice(0, 8).map((item) => `<p>${fmtDate(item.paid_at)} · ${esc(item.property)} · ${esc(`${item.first_name || ""} ${item.last_name || ""}`.trim())} · ${money(item.amount_cents)}</p>`).join("") || `<p class="muted">No rent has been posted on your houses yet.</p>`}</div><div class="card"><h2>Resident payment requests</h2>${(data.rentRequests || []).slice(0, 8).map((item) => `<p>${fmtDate(item.created_at)} · ${esc(item.property)} · ${money(item.amount_cents)} ${badge(item.status)}</p>`).join("") || `<p class="muted">No payment requests on your houses.</p>`}</div><div class="card"><h2>Latest statements</h2>${data.statements.slice(0, 4).map((statement) => `<p><button class="link" data-go="#/statements/${statement.id}">${esc(statement.property)} · ${fmtDate(statement.period_end)}</button> ${money(statement.ending_balance_cents)}</p>`).join("") || `<p class="muted">No statements yet.</p>`}</div><div class="card"><h2>Work on your properties</h2>${data.workOrders.slice(0, 6).map((order) => `<p>${esc(order.property)} · ${esc(order.title)} ${badge(order.status)}</p>`).join("") || `<p class="muted">No work orders.</p>`}</div><div class="card"><h2>Keep this portal on your phone</h2><p>Add SunPilot to your Home Screen, then sign in with Owner Portal.</p><button class="btn btn-ghost" data-action="install">Install app</button></div>`);
+    const properties = data.properties.map((property) => card(`<h2>${esc(property.name)}</h2><p class="muted">${esc(property.address)}</p><p>${property.percent}% ownership</p><p>${occupied[property.id] ? `${occupied[property.id].occupied} of ${occupied[property.id].units} units occupied` : ""}</p><p>Open rent ${money(open[property.id] || 0)}</p>`)).join("") || card(`<p class="muted">No properties are on this owner login yet.</p>`);
+    const statements = data.statements.slice(0, 4).map((statement) => card(`<strong>${esc(statement.property)}</strong><p class="muted">${fmtDate(statement.period_end)}</p><p>${money(statement.ending_balance_cents)}</p>`, `#/statements/${statement.id}`)).join("") || `<p class="muted">No statements yet.</p>`;
+    const collected = (data.collections || []).slice(0, 8).map((item) => `<p>${fmtDate(item.paid_at)} · ${esc(item.property)} · ${esc(`${item.first_name || ""} ${item.last_name || ""}`.trim())} · ${money(item.amount_cents)}</p>`).join("") || `<p class="muted">No rent has been posted on your houses yet.</p>`;
+    const requests = (data.rentRequests || []).slice(0, 8).map((item) => `<p class="phone-line"><span>${fmtDate(item.created_at)} · ${esc(item.property)} · ${money(item.amount_cents)}</span>${badge(item.status)}</p>`).join("") || `<p class="muted">No payment requests on your houses.</p>`;
+    const work = data.workOrders.slice(0, 6).map((order) => `<p class="phone-line"><span>${esc(order.property)} · ${esc(order.title)}</span>${badge(order.status)}</p>`).join("") || `<p class="muted">No work orders.</p>`;
+    outlet.innerHTML = page(`Hello, ${first}`, "", `<p class="field-note">This is your owner portal. You only see houses you own.</p>${properties}${card(`<h2>Send money</h2><p>Add funds for repairs, reserves, or a shortage. It posts to trust cash immediately.</p><button class="btn btn-primary" data-go="#/portal/funds">Send money</button>`)}${section("Latest statements")}${statements}${card(`<h2>Rent collected</h2>${collected}`)}${card(`<h2>Resident payment requests</h2>${requests}`)}${card(`<h2>Work on your properties</h2>${work}`)}${card(`<h2>Keep this portal on your phone</h2><p>Add SunPilot to your Home Screen, then sign in as an owner.</p><button class="btn btn-ghost" data-action="install">Install app</button>`)}`);
   }
   setActions({
     funds: async (form) => {
       await api.post("/api/portal/owner/contributions", Object.fromEntries(new FormData(form)));
-      toast("Funds added to the property");
+      toast("Funds posted to the property trust");
       await refresh();
+      showResult();
     },
     decide: async (el) => {
       await api.post(`/api/approvals/${el.dataset.id}/decide`, { status: el.dataset.status });
@@ -150,11 +205,11 @@ async function vendorPortal(outlet, pageName, workOrderId) {
   if (workOrderId) {
     const order = data.workOrders.find((item) => String(item.id) === String(workOrderId));
     if (!order) {
-      outlet.innerHTML = empty("That work order is not assigned to you.");
+      outlet.innerHTML = page("Work order", `<button class="btn btn-ghost" data-go="#/portal">All jobs</button>`, empty("That work order is not assigned to you."));
       setActions({});
       return;
     }
-    outlet.innerHTML = page(order.title, "", `<div class="card"><p>${esc(order.property || "")} ${esc(order.unit || "")}</p><p class="muted">${esc(order.address || "")}</p><p>${badge(order.status)} ${badge(order.priority)}</p><p>${esc(order.description || "")}</p>${order.photo_url ? `<img class="photo" alt="Request photo" src="${esc(order.photo_url)}"/>` : ""}<p>Estimate ${money(order.estimate_cents)}</p></div><form class="card stack" data-action="update"><label>Status<select name="status">${["new", "assigned", "scheduled", "in_progress", "pending_approval", "completed"].map((status) => `<option value="${status}" ${order.status === status ? "selected" : ""}>${esc(labelize(status))}</option>`).join("")}</select></label><label>Scheduled<input name="scheduledAt" value="${esc(order.scheduled_at || "")}" placeholder="YYYY-MM-DD HH:MM"/></label><label>Estimate<input name="estimate" type="number" step="0.01" value="${order.estimate_cents ? (order.estimate_cents / 100).toFixed(2) : ""}"/></label><label>Note to the office<textarea name="note"></textarea></label><button class="btn btn-primary" type="submit">Update work order</button></form>`);
+    outlet.innerHTML = page(order.title, `<button class="btn btn-ghost" data-go="#/portal">All jobs</button>`, `${card(`<p>${esc(order.property || "")} ${esc(order.unit || "")}</p><p class="muted">${esc(order.address || "")}</p><p class="badge-row">${badge(order.status)} ${badge(order.priority)}</p><p>${esc(order.description || "")}</p>${order.photo_url ? `<img class="photo" alt="Request photo" src="${esc(order.photo_url)}"/>` : ""}<p>Estimate ${money(order.estimate_cents)}</p>`)}<form class="card stack" data-action="update"><label>Status<select name="status">${["new", "assigned", "scheduled", "in_progress", "pending_approval", "completed"].map((status) => `<option value="${status}" ${order.status === status ? "selected" : ""}>${esc(labelize(status))}</option>`).join("")}</select></label><label>Scheduled<input name="scheduledAt" value="${esc(order.scheduled_at || "")}" placeholder="YYYY-MM-DD HH:MM"/></label><label>Estimate<input name="estimate" type="number" inputmode="decimal" step="0.01" value="${order.estimate_cents ? (order.estimate_cents / 100).toFixed(2) : ""}"/></label><label>Note to the office<textarea name="note"></textarea></label><button class="btn btn-primary" type="submit">Update work order</button></form>`);
     setActions({
       update: async (form) => {
         await api.patch(`/api/portal/vendor/work-orders/${order.id}`, Object.fromEntries(new FormData(form)));
@@ -169,12 +224,21 @@ async function vendorPortal(outlet, pageName, workOrderId) {
     if (order.property_id && !properties.some((property) => property.id === order.property_id)) properties.push({ id: order.property_id, name: order.property });
   }
   if (pageName === "invoices") {
-    outlet.innerHTML = page("Invoices", "", `<div class="card"><form class="stack" data-action="invoice"><label>Property<select name="propertyId">${properties.map((property) => `<option value="${property.id}">${esc(property.name)}</option>`).join("")}</select></label><label>Amount<input name="amount" type="number" min="0.01" step="0.01" required/></label><label>Memo<input name="memo" required/></label><label>Due date<input name="dueDate" type="date" value="${todayInput()}"/></label><button class="btn btn-primary" type="submit">Submit invoice</button></form></div>${table(["Memo", "Amount", "Status", "Due"], data.bills.map((bill) => `<tr><td>${esc(bill.memo)}</td><td>${money(bill.amount_cents)}</td><td>${badge(bill.status)}</td><td>${fmtDate(bill.due_date)}</td></tr>`).join(""))}`);
+    const form = properties.length
+      ? `<form class="card stack" data-action="invoice"><label>Property<select name="propertyId">${properties.map((property) => `<option value="${property.id}">${esc(property.name)}</option>`).join("")}</select></label><label>Amount<input name="amount" type="number" inputmode="decimal" min="0.01" step="0.01" required/></label><label>Memo<input name="memo" required/></label><label>Due date<input name="dueDate" type="date" value="${todayInput()}"/></label><button class="btn btn-primary" type="submit">Submit invoice</button></form>`
+      : empty("Invoices open after a work order is assigned on a property.");
+    const bills = data.bills.length
+      ? data.bills.map((bill) => card(`<div class="phone-line"><strong>${esc(bill.memo)}</strong>${badge(bill.status)}</div><p class="muted">${money(bill.amount_cents)} · due ${fmtDate(bill.due_date)}</p>`)).join("")
+      : `<p class="muted">No invoices yet.</p>`;
+    outlet.innerHTML = page("Invoices", "", `${form}${section("Submitted")}${bills}`);
   } else if (pageName === "profile") {
     const vendor = data.vendor;
     outlet.innerHTML = page("Insurance and license", "", `<form class="card stack" data-action="profile"><label>Phone<input name="phone" value="${esc(vendor.phone || "")}"/></label><label>Insurance carrier<input name="insuranceCarrier" value="${esc(vendor.insurance_carrier || "")}"/></label><label>Insurance expires<input type="date" name="insuranceExpires" value="${esc(vendor.insurance_expires || "")}"/></label><label>License number<input name="licenseNumber" value="${esc(vendor.license_number || "")}"/></label><label>License expires<input type="date" name="licenseExpires" value="${esc(vendor.license_expires || "")}"/></label><button class="btn btn-primary" type="submit">Save</button></form>`);
   } else {
-    outlet.innerHTML = page(data.vendor.name, "", table(["Work order", "Property", "Status", "Scheduled"], data.workOrders.map((order) => `<tr><td><button class="link" data-go="#/portal/work/${order.id}">${esc(order.title)}</button></td><td>${esc(order.property || "")}</td><td>${badge(order.status)}</td><td>${fmtDate(order.scheduled_at)}</td></tr>`).join("")));
+    const jobs = data.workOrders.length
+      ? data.workOrders.map((order) => card(`<div class="phone-line"><strong>${esc(order.title)}</strong>${badge(order.status)}</div><p>${esc(order.property || "")}${order.unit ? ` · ${esc(order.unit)}` : ""}</p><p class="muted">${order.scheduled_at ? `Scheduled ${fmtDate(order.scheduled_at)}` : "Not scheduled"}</p>`, `#/portal/work/${order.id}`)).join("")
+      : empty("No work orders are assigned to you yet.");
+    outlet.innerHTML = page(data.vendor.name, "", `${card(`<p class="muted">${esc(data.vendor.trade || "Vendor")}</p><p>${data.workOrders.length} assigned ${data.workOrders.length === 1 ? "job" : "jobs"}</p>`)}${section("Jobs")}${jobs}`);
   }
   setActions({
     invoice: async (form) => {
