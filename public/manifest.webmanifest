@@ -1,7 +1,7 @@
 {
   "name": "SunPilot",
   "short_name": "SunPilot",
-  "description": "Pay rent, request repairs, and text Sunseeker Rentals.",
+  "description": "Residents pay rent and request repairs. Owners review statements and send money. Vendors run their jobs.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

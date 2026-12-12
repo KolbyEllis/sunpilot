@@ -47,22 +47,72 @@ function staffShell(parts) {
   return `<div class="app"><header class="topbar"><button class="menu-btn" data-action="toggle-nav" aria-label="Menu">Menu</button>${logo(true)}<div class="search"><input id="global-search" placeholder="Search properties, people, work orders" autocomplete="off"/><div id="search-results"></div></div><div class="who"><span class="avatar">${esc(state.user.name.slice(0, 1))}</span><span>${esc(state.user.name)}</span><button class="btn btn-ghost" data-action="logout">Log out</button></div></header><div class="frame"><nav class="nav">${nav}<div class="spacer"></div>${settings}<div class="company-mark">${esc(state.company?.name || "SunSeeker Rentals")}</div></nav><main id="outlet"></main></div></div>`;
 }
 
+function dockGlyph(name) {
+  const paths = {
+    home: "<path d='M4 11 12 4l8 7'/><path d='M6 10v9h12v-9'/>",
+    pay: "<rect x='3' y='6' width='18' height='12' rx='2'/><path d='M3 10h18'/>",
+    repairs: "<path d='M14 7a4 4 0 0 0-5 5L4 17l3 3 5-5a4 4 0 0 0 5-5l-3 3-2-2z'/>",
+    texts: "<path d='M5 6h14v9H8l-3 3z'/>",
+    doc: "<path d='M7 3h8l5 5v13H7z'/><path d='M15 3v5h5'/>",
+    folder: "<path d='M3 7h6l2 2h10v9H3z'/>",
+    send: "<path d='M12 19V6'/><path d='M7 11l5-5 5 5'/>",
+    check: "<path d='M5 12.5 9 16.5 19 7'/>",
+    invoice: "<path d='M7 3h10v18l-2.5-1.5L12 21l-2.5-1.5L7 21l-2-1.5L3 21V5a2 2 0 0 1 2-2z'/>",
+    person: "<circle cx='12' cy='9' r='3'/><path d='M6 19c1.2-2.6 3-4 6-4s4.8 1.4 6 4'/>",
+  };
+  return paths[name] || paths.home;
+}
+
+function dockCurrent(parts) {
+  if (parts[0] === "statements") return "#/portal/statements";
+  if (parts[0] === "documents") return "#/portal/documents";
+  const section = parts[1] || "";
+  if (!section || section === "work") return "#/portal";
+  return `#/portal/${section}`;
+}
+
 function portalShell(parts) {
   const role = state.user.role;
-  const current = parts[1] ? `#/portal/${parts[1]}` : "#/portal";
-  if (role === "tenant" || role === "owner") {
-    const links = role === "tenant"
-      ? [["#/portal", "Home"], ["#/portal/pay", "Pay"], ["#/portal/maintenance", "Repairs"], ["#/portal/messages", "Texts"], ["#/portal/documents", "Lease"]]
-      : [["#/portal", "Home"], ["#/portal/statements", "Statements"], ["#/portal/funds", "Funds"], ["#/portal/approvals", "Approvals"], ["#/portal/documents", "Documents"]];
-    return `<div class="app resident-app"><header class="portal-top">${logo(true)}<div class="who"><span>${esc(state.user.name)}</span><button class="btn btn-ghost" data-action="logout">Log out</button></div></header><main id="outlet"></main><nav class="portal-nav dock">${links.map(([href, label]) => `<button class="${current === href ? "active" : ""}" data-go="${href}">${esc(label)}</button>`).join("")}</nav></div>`;
-  }
-  const links = [["#/portal", "Work orders"], ["#/portal/invoices", "Invoices"], ["#/portal/profile", "Insurance & license"]];
-  return `<div class="app"><header class="portal-top">${logo(true)}<strong>${esc(state.company?.name || "SunSeeker Rentals")}</strong><div class="who"><span>${esc(state.user.name)}</span><button class="btn btn-ghost" data-action="logout">Log out</button></div></header><nav class="portal-nav">${links.map(([href, label]) => `<button class="${current === href ? "active" : ""}" data-go="${href}">${esc(label)}</button>`).join("")}</nav><main id="outlet"></main></div>`;
+  const current = dockCurrent(parts);
+  const sets = {
+    tenant: [
+      ["#/portal", "Home", "home"],
+      ["#/portal/pay", "Pay", "pay"],
+      ["#/portal/maintenance", "Repairs", "repairs"],
+      ["#/portal/messages", "Texts", "texts"],
+      ["#/portal/documents", "Lease", "doc"],
+    ],
+    owner: [
+      ["#/portal", "Home", "home"],
+      ["#/portal/statements", "Statements", "doc"],
+      ["#/portal/funds", "Send", "send"],
+      ["#/portal/approvals", "Approvals", "check"],
+      ["#/portal/documents", "Docs", "folder"],
+    ],
+    vendor: [
+      ["#/portal", "Jobs", "repairs"],
+      ["#/portal/invoices", "Invoices", "invoice"],
+      ["#/portal/profile", "Profile", "person"],
+    ],
+  };
+  const links = sets[role] || sets.tenant;
+  const roleLabel = role === "tenant" ? "Resident" : role === "owner" ? "Owner" : "Vendor";
+  const nav = links.map(([href, label, glyph]) => {
+    const active = current === href;
+    return `<button class="${active ? "active" : ""}" ${active ? "aria-current=\"page\"" : ""} data-go="${href}">${icon(dockGlyph(glyph))}<span>${esc(label)}</span></button>`;
+  }).join("");
+  return `<div class="app phone-app" data-role="${esc(role)}"><header class="phone-top">${logo(true)}<span class="phone-role">${esc(roleLabel)}</span><button class="btn btn-ghost" data-action="logout">Log out</button></header><main id="outlet"></main><nav class="phone-dock" aria-label="${esc(roleLabel)}">${nav}</nav></div>`;
+}
+
+function clearToasts() {
+  document.querySelectorAll(".toast").forEach((node) => node.remove());
 }
 
 async function renderApp() {
+  clearToasts();
   const { parts, query } = parseHash();
   const portalUser = ["tenant", "owner", "vendor"].includes(state.user.role);
+  document.body.classList.toggle("phone-session", portalUser);
   if (portalUser && !["portal", "documents", "statements"].includes(parts[0])) {
     location.hash = "#/portal";
     return;
@@ -91,6 +141,8 @@ async function renderApp() {
 }
 
 function showLogin(mode = "login") {
+  clearToasts();
+  document.body.classList.remove("phone-session");
   const titles = { staff: "Log in to your account", tenant: "Resident portal", owner: "Owner portal", vendor: "Vendor portal" };
   const company = state.company?.name || "SunSeeker Rentals";
   const form = mode === "forgot"

@@ -63,6 +63,7 @@ export function handleClick(event) {
   }
   const action = event.target.closest("[data-action]");
   if (!action || !action.closest("#app") || !actions[action.dataset.action]) return;
+  if (action.tagName === "FORM") return;
   event.preventDefault();
   Promise.resolve(actions[action.dataset.action](action, event)).catch((error) => toast(error.message, "error"));
 }
@@ -86,6 +87,7 @@ export function toast(message, kind = "ok") {
   const node = document.createElement("div");
   node.className = `toast toast-${kind}`;
   node.textContent = message;
+  node.style.setProperty("--toast-slot", String(document.querySelectorAll(".toast").length));
   document.body.appendChild(node);
   setTimeout(() => node.remove(), 3400);
 }
